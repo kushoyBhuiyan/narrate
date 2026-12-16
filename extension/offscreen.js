@@ -1,11 +1,9 @@
 const TARGET_BUFFER_SEC = 40;
-const IDLE_CLOSE_MS = 60000;
 const ctx = new AudioContext();
 const worker = new Worker('tts-worker.js' + location.search, { type: 'module' });
 const waiting = new Map();
 let session = null;
 let requests = 0;
-let idleTimer = 0;
 
 worker.onmessage = ({ data }) => {
   if (data.type === 'progress') {
@@ -42,18 +40,6 @@ function emit(s, name, extra = {}) {
     .catch(() => {});
 }
 
-function clearClose() {
-  clearTimeout(idleTimer);
-  idleTimer = 0;
-}
-
-function scheduleClose() {
-  clearClose();
-  idleTimer = setTimeout(() => {
-    if (!session) window.close();
-  }, IDLE_CLOSE_MS);
-}
-
 function kill(notify) {
   const s = session;
   if (!s) return;
@@ -68,7 +54,6 @@ function kill(notify) {
     } catch {}
   }
   ctx.suspend().catch(() => {});
-  scheduleClose();
   if (notify) emit(s, 'stopped');
 }
 
@@ -108,6 +93,7 @@ async function fill(s) {
             index: s.cur,
             buffered: Math.round(bufferedAheadSec(s)),
             target: TARGET_BUFFER_SEC,
+            ready: Boolean(self.device),
           });
         }
       } else {
@@ -148,7 +134,6 @@ function pump(s) {
       if (s.cur >= s.chunks.length) {
         session = null;
         ctx.suspend().catch(() => {});
-        scheduleClose();
         emit(s, 'ended');
         return;
       }
@@ -173,6 +158,7 @@ function announce(s) {
       index: s.cur,
       buffered: Math.round(bufferedAheadSec(s)),
       target: TARGET_BUFFER_SEC,
+      ready: Boolean(self.device),
     });
   }
   const delay = Math.max(0, s.starts.get(s.cur) - ctx.currentTime);
@@ -180,7 +166,6 @@ function announce(s) {
 }
 
 function start(m) {
-  clearClose();
   kill(session !== null && session.tabId !== m.tabId);
   session = {
     tabId: m.tabId,
@@ -228,6 +213,7 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
           index: session.cur,
           buffered: Math.round(bufferedAheadSec(session)),
           target: TARGET_BUFFER_SEC,
+          ready: Boolean(self.device),
         });
       } else {
         pump(session);

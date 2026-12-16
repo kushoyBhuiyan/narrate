@@ -280,7 +280,7 @@
     const flush = () => {
       if (start < 0) return;
       const { text, words } = compose(block, start, end);
-      if (text) made.push({ block: blockIndex, start, end, text, words, gap: 0 });
+      if (text) made.push({ block: blockIndex, start, end, text, words, gap: 0.1 });
       start = -1;
     };
     const add = (from, to) => {
@@ -304,8 +304,8 @@
     flush();
     const last = made.at(-1);
     if (last) {
-      if (!/[.!?:;…"')\]]$/.test(last.text)) last.text += ',';
-      last.gap = 0;
+      if (!/[.!?:;…"')\]]$/.test(last.text)) last.text += '.';
+      last.gap = 0.22;
     }
     return made;
   }
@@ -645,7 +645,12 @@
       trackWords(event);
     } else if (event.name === 'buffering') {
       if (state === 'playing' || state === 'loading') {
-        const label = event.buffered > 0 ? `Buffering ${event.buffered}s / ${event.target}s…` : 'Preparing voice…';
+        const label =
+          event.buffered > 0
+            ? `Buffering ${event.buffered}s / ${event.target}s…`
+            : event.ready
+              ? 'Preparing audio…'
+              : 'Preparing voice (1-time setup)…';
         setState('loading', label);
       }
     } else if (event.name === 'progress') {

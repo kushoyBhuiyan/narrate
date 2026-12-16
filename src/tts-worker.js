@@ -4,8 +4,8 @@ import { phonemize } from 'phonemizer';
 
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX-timestamped';
 const RATE = 24000;
-const PAD = 240;
-const PAUSE = 0;
+const PAD = 480;
+const PAUSE = 0.08 * RATE;
 const FLOOR = 0.002;
 const UNVOICED = /[\s;:,.!?¡¿—…"«»“”(){}[\]ˈˌ]/;
 const STOP = /[,.;:!?…]/;
@@ -181,7 +181,8 @@ async function speak({ id, text, voice, speed }) {
     const sentences = new TextSplitterStream();
     sentences.push(text);
     sentences.close();
-    for await (const { text: sentence, phonemes, audio } of tts.stream(sentences, { voice, speed })) {
+    const rateSpeed = Math.max(0.5, Math.min(2, speed * 0.88));
+    for await (const { text: sentence, phonemes, audio } of tts.stream(sentences, { voice, speed: rateSpeed })) {
       const durations = captured?.durations?.data;
       captured = null;
       const { head, samples } = trim(audio.audio);
