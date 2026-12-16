@@ -1,4 +1,3 @@
-const TARGET_BUFFER_SEC = 40;
 const ctx = new AudioContext();
 const worker = new Worker('tts-worker.js' + location.search, { type: 'module' });
 const waiting = new Map();
@@ -57,48 +56,20 @@ function kill(notify) {
   if (notify) emit(s, 'stopped');
 }
 
-function bufferedAheadSec(s) {
-  let total = 0;
-  for (let i = s.cur; i < s.next; i++) {
-    const start = s.starts.get(i);
-    const dur = s.durations.get(i) || 0;
-    if (start !== undefined) total += Math.max(0, start + dur - ctx.currentTime);
-  }
-  for (const [i, buf] of s.buffers) {
-    if (i >= s.next) total += buf.duration;
-  }
-  return total;
-}
-
 async function fill(s) {
   if (s.filling) return;
   s.filling = true;
   try {
-    while (s === session && s.fetched < s.chunks.length && bufferedAheadSec(s) < TARGET_BUFFER_SEC) {
+    while (s === session && s.fetched < s.chunks.length) {
       const index = s.fetched;
       const { samples, rate, times } = await synthesize(s.chunks[index].text, s.voice, s.speed);
       if (s !== session) return;
       const buffer = ctx.createBuffer(1, samples.length, rate);
       buffer.copyToChannel(samples, 0);
       s.buffers.set(index, buffer);
-      s.durations.set(index, buffer.duration);
       s.times.set(index, times);
       s.fetched = index + 1;
-      if (s.prebuffering) {
-        if (bufferedAheadSec(s) >= TARGET_BUFFER_SEC || s.fetched >= s.chunks.length) {
-          s.prebuffering = false;
-          pump(s);
-        } else {
-          emit(s, 'buffering', {
-            index: s.cur,
-            buffered: Math.round(bufferedAheadSec(s)),
-            target: TARGET_BUFFER_SEC,
-            ready: Boolean(self.device),
-          });
-        }
-      } else {
-        pump(s);
-      }
+      pump(s);
       await new Promise((r) => setTimeout(r, 50));
     }
   } catch (error) {
@@ -111,7 +82,7 @@ async function fill(s) {
 }
 
 function pump(s) {
-  if (s.prebuffering || s.paused) return;
+  if (s.paused) return;
   while (s.next < s.chunks.length && s.next <= s.cur + 1 && s.buffers.has(s.next)) {
     const index = s.next++;
     const buffer = s.buffers.get(index);
@@ -129,17 +100,12 @@ function pump(s) {
       if (s !== session) return;
       s.cur = index + 1;
       s.starts.delete(index);
-      s.durations.delete(index);
       s.times.delete(index);
       if (s.cur >= s.chunks.length) {
         session = null;
         ctx.suspend().catch(() => {});
         emit(s, 'ended');
         return;
-      }
-      if (s.cur >= s.next && !s.buffers.has(s.next)) {
-        s.prebuffering = true;
-        s.nextTime = 0;
       }
       pump(s);
       fill(s);
@@ -153,14 +119,7 @@ function announce(s) {
   const mark = scheduled ? s.cur : -1 - s.cur;
   if (s.announced === mark) return;
   s.announced = mark;
-  if (!scheduled) {
-    return emit(s, 'buffering', {
-      index: s.cur,
-      buffered: Math.round(bufferedAheadSec(s)),
-      target: TARGET_BUFFER_SEC,
-      ready: Boolean(self.device),
-    });
-  }
+  if (!scheduled) return emit(s, 'buffering', { index: s.cur, ready: Boolean(self.device) });
   const delay = Math.max(0, s.starts.get(s.cur) - ctx.currentTime);
   emit(s, 'chunk', { index: s.cur, delay, times: s.times.get(s.cur) });
 }
@@ -178,10 +137,8 @@ function start(m) {
     fetched: m.index,
     announced: null,
     nextTime: 0,
-    prebuffering: true,
     paused: false,
     buffers: new Map(),
-    durations: new Map(),
     times: new Map(),
     starts: new Map(),
     sources: new Set(),
@@ -208,18 +165,11 @@ chrome.runtime.onMessage.addListener((m, _sender, respond) => {
     if (mine) {
       session.paused = false;
       ctx.resume();
-      if (session.prebuffering) {
-        emit(session, 'buffering', {
-          index: session.cur,
-          buffered: Math.round(bufferedAheadSec(session)),
-          target: TARGET_BUFFER_SEC,
-          ready: Boolean(self.device),
-        });
-      } else {
-        pump(session);
-      }
+      pump(session);
+      respond({ ok: true, buffering: session.cur >= session.next });
+    } else {
+      respond({ ok: false });
     }
-    respond({ ok: mine });
   } else if (m.type === 'stop') {
     if (session?.tabId === m.tabId) kill(false);
     respond({ ok: true });

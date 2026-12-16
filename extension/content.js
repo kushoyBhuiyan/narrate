@@ -514,7 +514,7 @@
       const reply = await send({ type: 'resume', sid });
       if (!reply?.ok) return play(index);
       resumeWords();
-      setState('playing');
+      setState(reply.buffering ? 'loading' : 'playing');
     } else if (chunks.length) {
       play(index);
     }
@@ -645,13 +645,7 @@
       trackWords(event);
     } else if (event.name === 'buffering') {
       if (state === 'playing' || state === 'loading') {
-        const label =
-          event.buffered > 0
-            ? `Buffering ${event.buffered}s / ${event.target}s…`
-            : event.ready
-              ? 'Preparing audio…'
-              : 'Preparing voice (1-time setup)…';
-        setState('loading', label);
+        setState('loading', event.ready ? 'Preparing audio…' : 'Preparing voice (1-time setup)…');
       }
     } else if (event.name === 'progress') {
       if (state === 'loading') render(`Downloading voice model ${event.percent}% (first time only)`);
