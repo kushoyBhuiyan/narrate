@@ -75,6 +75,7 @@
     '::highlight(kokoro-reader) { background-color: rgba(255, 214, 10, .22); } ::highlight(kokoro-reader-word) { background-color: #ffd60a; color: #1c1c1e; }',
   );
 
+  const KOKORO_IDS = new Set(VOICES.flatMap(([, list]) => list.map(([id]) => id)));
   let blocks = [];
   let chunks = [];
   let totalChars = 0;
@@ -255,20 +256,111 @@
       .trim();
   }
 
+  let systemVoices = [];
+  let speechQueue = null;
+
+  function pickInstantVoice(list) {
+    const score = (v) => {
+      let s = 0;
+      if (/^en/i.test(v.lang)) s += 100;
+      if (/google uk english female/i.test(v.name)) s += 50;
+      else if (/google us english/i.test(v.name)) s += 45;
+      else if (/google/i.test(v.name)) s += 40;
+      if (/natural/i.test(v.name)) s += 35;
+      if (/zira|aria|jenny|sonia|libby/i.test(v.name)) s += 15;
+      return s;
+    };
+    return [...list].sort((a, b) => score(b) - score(a));
+  }
+
+  async function loadSystemVoices() {
+    let list = speechSynthesis.getVoices();
+    if (!list.length) {
+      await new Promise((resolve) => {
+        const done = () => {
+          speechSynthesis.removeEventListener('voiceschanged', done);
+          resolve();
+        };
+        speechSynthesis.addEventListener('voiceschanged', done);
+        setTimeout(done, 800);
+      });
+      list = speechSynthesis.getVoices();
+    }
+    return pickInstantVoice(list.map((v) => ({ name: v.name, lang: v.lang || '', local: v.localService, ref: v })));
+  }
+
+  function shortVoiceName(name) {
+    return name.replace(/^Microsoft\s+/i, '').replace(/\s*-\s*English.*$/i, '').trim() || name;
+  }
+
+  function stopInstant() {
+    speechQueue = null;
+    try {
+      speechSynthesis.cancel();
+    } catch {}
+  }
+
+  function pumpInstant(q) {
+    while (q === speechQueue && !q.paused && q.next < chunks.length && q.next <= q.cur + 1) {
+      const i = q.next++;
+      const chunk = chunks[i];
+      const u = new SpeechSynthesisUtterance(chunk.text);
+      const match = systemVoices.find((v) => v.name === voice);
+      if (match?.ref) u.voice = match.ref;
+      u.rate = Math.max(0.5, Math.min(2, speed * 0.9));
+      u.onstart = () => {
+        if (q !== speechQueue) return;
+        q.cur = i;
+        index = i;
+        setState('playing');
+        highlight();
+      };
+      u.onboundary = (event) => {
+        if (q === speechQueue && state === 'playing' && event.name === 'word') highlightWordAt(i, event.charIndex);
+      };
+      u.onend = () => {
+        if (q !== speechQueue || q.paused) return;
+        q.cur = i + 1;
+        if (q.cur >= chunks.length) {
+          speechQueue = null;
+          index = 0;
+          stopWords();
+          CSS.highlights.delete('kokoro-reader');
+          setState('idle', 'Finished');
+        } else {
+          pumpInstant(q);
+        }
+      };
+      u.onerror = (event) => {
+        if (q !== speechQueue || event.error === 'interrupted' || event.error === 'canceled') return;
+        speechQueue = null;
+        stopWords();
+        setState('error', `Voice error: ${event.error}`);
+      };
+      speechSynthesis.speak(u);
+    }
+  }
+
   function compose(block, start, end) {
     const spoken = [];
     const words = [];
+    let textLen = 0;
     for (const match of block.raw.slice(start, end).matchAll(/\S+/g)) {
       let n = 0;
+      let at = textLen;
       for (const piece of speakWord(match[0]).split(/\s+/).filter(Boolean)) {
         if (/[\p{L}\p{N}]/u.test(piece)) {
+          if (spoken.length) textLen += 1;
+          if (!n) at = textLen;
           spoken.push(piece);
+          textLen += piece.length;
           n++;
         } else if (/^[,.;:!?…]+$/.test(piece) && spoken.length && !/[,.;:!?…]$/.test(spoken.at(-1))) {
           spoken[spoken.length - 1] += piece;
+          textLen += piece.length;
         }
       }
-      words.push({ start: start + match.index, end: start + match.index + match[0].length, n });
+      words.push({ start: start + match.index, end: start + match.index + match[0].length, n, at });
     }
     return { text: spoken.join(' '), words };
   }
@@ -346,6 +438,22 @@
     if (box.top < 80 || box.bottom > innerHeight - 140) {
       const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
       range.startContainer.parentElement.scrollIntoView({ block: 'center', behavior: calm ? 'auto' : 'smooth' });
+    }
+  }
+
+  function highlightWordAt(chunkIndex, charIndex) {
+    const chunk = chunks[chunkIndex];
+    if (!chunk) return;
+    let hit = null;
+    for (const word of chunk.words) {
+      if (word.n && word.at <= charIndex) hit = word;
+    }
+    if (!hit) return;
+    const range = rangeFor(chunk.block, hit.start, hit.end);
+    if (range) {
+      const mark = new Highlight(range);
+      mark.priority = 1;
+      CSS.highlights.set('kokoro-reader-word', mark);
     }
   }
 
@@ -433,12 +541,29 @@
       { title: 'Speed', ariaLabel: 'Speed', onchange: () => changeSetting('speed', Number(speedSelect.value)) },
       ...SPEEDS.map((value) => make('option', { value, textContent: `${value}×` })),
     );
+    const voiceGroups = [];
+    if (systemVoices.length) {
+      voiceGroups.push(
+        make(
+          'optgroup',
+          { label: 'Instant (Fast · No Freeze)' },
+          ...systemVoices.map((v) => make('option', { value: v.name, textContent: shortVoiceName(v.name) })),
+        ),
+      );
+    }
+    for (const [label, list] of VOICES) {
+      voiceGroups.push(
+        make(
+          'optgroup',
+          { label: `Kokoro AI · ${label}` },
+          ...list.map(([value, name]) => make('option', { value, textContent: name })),
+        ),
+      );
+    }
     const voiceSelect = make(
       'select',
       { className: 'voice', title: 'Voice', ariaLabel: 'Voice', onchange: () => changeSetting('voice', voiceSelect.value) },
-      ...VOICES.map(([label, list]) =>
-        make('optgroup', { label }, ...list.map(([value, name]) => make('option', { value, textContent: name }))),
-      ),
+      ...voiceGroups,
     );
     speedSelect.value = speed;
     voiceSelect.value = voice;
@@ -499,8 +624,16 @@
     index = Math.min(Math.max(from, 0), chunks.length - 1);
     sid++;
     stopWords();
-    setState('loading');
+    stopInstant();
     highlight();
+    if (!KOKORO_IDS.has(voice)) {
+      send({ type: 'stop' });
+      setState('playing');
+      speechQueue = { sid, cur: index, next: index, paused: false };
+      pumpInstant(speechQueue);
+      return;
+    }
+    setState('loading', 'Preparing voice…');
     const reply = await send({
       type: 'start',
       sid,
@@ -515,9 +648,28 @@
   async function toggleMain() {
     if (state === 'playing' || state === 'loading') {
       pauseWords();
-      await send({ type: 'pause', sid });
+      if (speechQueue) {
+        speechQueue.paused = true;
+        speechSynthesis.pause();
+      } else {
+        await send({ type: 'pause', sid });
+      }
       setState('paused');
     } else if (state === 'paused') {
+      if (speechQueue) {
+        const q = speechQueue;
+        q.paused = false;
+        speechSynthesis.resume();
+        setTimeout(() => {
+          if (q === speechQueue && !q.paused && !speechSynthesis.speaking) {
+            q.next = q.cur;
+            speechSynthesis.cancel();
+            pumpInstant(q);
+          }
+        }, 180);
+        setState('playing');
+        return;
+      }
       const reply = await send({ type: 'resume', sid });
       if (!reply?.ok) return play(index);
       resumeWords();
@@ -546,6 +698,7 @@
       play(target);
       return;
     }
+    stopInstant();
     send({ type: 'stop' });
     stopWords();
     index = target;
@@ -556,11 +709,13 @@
   function changeSetting(key, value) {
     if (key === 'speed') speed = value;
     else voice = value;
+    const mode = KOKORO_IDS.has(voice) ? 'kokoro' : 'instant';
     try {
-      if (chrome.runtime?.id) chrome.storage.local.set({ [key]: value }).catch(() => {});
+      if (chrome.runtime?.id) chrome.storage.local.set({ [key]: value, mode }).catch(() => {});
     } catch {}
     if (state === 'playing' || state === 'loading') play(index);
     else if (state === 'paused') {
+      stopInstant();
       send({ type: 'stop' });
       stopWords();
       setState('idle');
@@ -607,12 +762,15 @@
     if (opening || ui) return;
     opening = true;
     try {
-      let saved = { voice: 'af_heart', speed: 1 };
+      let saved = { voice: '', speed: 1, mode: 'instant' };
       try {
         if (chrome.runtime?.id) saved = await chrome.storage.local.get(saved);
       } catch {}
+      systemVoices = await loadSystemVoices();
       if (!opening) return;
-      voice = saved.voice;
+      const validSystem = systemVoices.some((v) => v.name === saved.voice);
+      const validKokoro = saved.mode === 'kokoro' && KOKORO_IDS.has(saved.voice);
+      voice = validSystem || validKokoro ? saved.voice : (systemVoices[0]?.name || 'af_heart');
       speed = saved.speed;
       const googleDoc = location.hostname === 'docs.google.com' && location.pathname.match(GOOGLE_DOC);
       blocks = googleDoc ? await googleDocBlocks(googleDoc[1]) : collectBlocks();
@@ -636,6 +794,7 @@
 
   function close() {
     opening = false;
+    stopInstant();
     send({ type: 'stop' });
     sid++;
     state = 'idle';
@@ -655,6 +814,8 @@
       setState('playing');
       highlight();
       trackWords(event);
+    } else if (event.name === 'word') {
+      if (state === 'playing') highlightWordAt(event.index, event.charIndex);
     } else if (event.name === 'buffering') {
       if (state === 'playing' || state === 'loading') {
         setState('loading', event.ready ? 'Preparing audio…' : 'Preparing voice (1-time setup)…');
@@ -683,6 +844,7 @@
   });
 
   addEventListener('pagehide', () => {
+    stopInstant();
     if (ui) send({ type: 'stop' });
   });
 })();

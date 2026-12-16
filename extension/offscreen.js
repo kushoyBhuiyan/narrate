@@ -1,3 +1,5 @@
+const AHEAD = 2;
+const COOLDOWN_MS = 350;
 const ctx = new AudioContext();
 const worker = new Worker('tts-worker.js' + location.search, { type: 'module' });
 const waiting = new Map();
@@ -63,7 +65,7 @@ async function fill(s) {
   if (s.filling) return;
   s.filling = true;
   try {
-    while (s === session && s.fetched < s.chunks.length) {
+    while (s === session && s.fetched < s.chunks.length && s.fetched < s.cur + AHEAD) {
       const index = s.fetched;
       const { samples, rate, times } = await synthesize(s.chunks[index].text, s.voice, s.speed);
       if (s !== session) return;
@@ -73,7 +75,7 @@ async function fill(s) {
       s.times.set(index, times);
       s.fetched = index + 1;
       pump(s);
-      await new Promise((r) => setTimeout(r, 50));
+      await new Promise((r) => setTimeout(r, COOLDOWN_MS));
     }
   } catch (error) {
     if (s !== session) return;
