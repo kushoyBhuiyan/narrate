@@ -86,6 +86,7 @@ async function fill(s) {
       s.times.set(index, times);
       s.fetched = index + 1;
       pump(s);
+      await new Promise((r) => setTimeout(r, 50));
     }
   } catch (error) {
     if (s !== session) return;

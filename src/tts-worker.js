@@ -1,4 +1,5 @@
 import { KokoroTTS, TextSplitterStream, env } from 'kokoro-js';
+import { env as hfEnv } from '@huggingface/transformers';
 import { phonemize } from 'phonemizer';
 
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX-timestamped';
@@ -11,8 +12,8 @@ const STOP = /[,.;:!?…]/;
 const WORD_STOP = /[,.;:!?…]["'”’)\]]*$/;
 
 env.wasmPaths = new URL('ort/', self.location.href).href;
-if (env.backends?.onnx?.wasm) {
-  env.backends.onnx.wasm.numThreads = Math.min(4, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+if (hfEnv.backends?.onnx?.wasm) {
+  hfEnv.backends.onnx.wasm.numThreads = Math.min(4, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
 }
 
 const sizes = new Map();
@@ -47,9 +48,9 @@ function capture(tts, device) {
 async function load() {
   const forced = new URL(self.location.href).searchParams.get('device');
   const adapter = forced === 'wasm' ? null : await gpuAdapter();
-  if (adapter?.features?.has('shader-f16')) {
+  if (adapter) {
     try {
-      return capture(await KokoroTTS.from_pretrained(MODEL, { dtype: 'q4f16', device: 'webgpu', progress_callback: progress }), 'webgpu');
+      return capture(await KokoroTTS.from_pretrained(MODEL, { dtype: 'fp32', device: 'webgpu', progress_callback: progress }), 'webgpu');
     } catch {}
   }
   return capture(await KokoroTTS.from_pretrained(MODEL, { dtype: 'q8', device: 'wasm', progress_callback: progress }), 'wasm');
