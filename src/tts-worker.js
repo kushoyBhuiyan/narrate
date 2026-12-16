@@ -12,9 +12,23 @@ const STOP = /[,.;:!?…]/;
 const WORD_STOP = /[,.;:!?…]["'”’)\]]*$/;
 
 env.wasmPaths = new URL('ort/', self.location.href).href;
-if (hfEnv.backends?.onnx?.wasm) {
-  hfEnv.backends.onnx.wasm.numThreads = Math.min(4, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+if (hfEnv.backends?.onnx) {
+  hfEnv.backends.onnx.logLevel = 'error';
+  if (hfEnv.backends.onnx.wasm) {
+    hfEnv.backends.onnx.wasm.numThreads = Math.min(4, Math.max(1, Math.floor((navigator.hardwareConcurrency || 4) / 2)));
+  }
 }
+
+const rawError = console.error;
+console.error = (...args) => {
+  if (typeof args[0] === 'string' && args[0].includes('[W:onnxruntime:')) return;
+  rawError.apply(console, args);
+};
+const rawWarn = console.warn;
+console.warn = (...args) => {
+  if (typeof args[0] === 'string' && args[0].includes('Unable to determine content-length')) return;
+  rawWarn.apply(console, args);
+};
 
 const sizes = new Map();
 let loading = null;
