@@ -240,21 +240,97 @@
     return found;
   }
 
-  function speakWord(word) {
-    return word
-      .replace(/^(?:[a-z][\w+.-]*:\/\/|www\.)\S*?([.,;:!?)]*)$/i, '$1')
-      .replace(/^e\.g\.,?$/i, 'for example,')
-      .replace(/^i\.e\.,?$/i, 'that is,')
-      .replace(/^vs\.?$/i, 'versus')
-      .replace(/(\d)[–—](\d)/g, '$1 to $2')
-      .replace(/\//g, ' or ')
-      .replace(/[–—]+/g, ', ')
-      .replace(/^[-–—|~=+*<>]+$/, ',')
-      .replace(/^[•·‣◦▪▸→⇒➔]+$/, '.')
-      .replace(/^&$/, 'and')
-      .replace(/[*_#`]+/g, '')
-      .trim();
+  const ABBR = [
+    [/^e\.g\.,?$/i, 'for example,'],
+    [/^i\.e\.,?$/i, 'that is,'],
+    [/^etc\.?$/i, 'etcetera,'],
+    [/^vs\.?$/i, 'versus'],
+    [/^approx\.?$/i, 'approximately'],
+    [/^fig\.$/i, 'Figure'],
+    [/^dr\.$/i, 'Doctor'],
+    [/^mr\.$/i, 'Mister'],
+    [/^mrs\.$/i, 'Misses'],
+    [/^ms\.$/i, 'Miz'],
+    [/^prof\.$/i, 'Professor'],
+    [/^w\/o$/i, 'without'],
+    [/^w\/$/i, 'with'],
+    [/^b\/c$/i, 'because'],
+  ];
+  const ACRONYMS = new Map([
+    ['UI', 'U I'],
+    ['UX', 'U X'],
+    ['CLI', 'C L I'],
+    ['GUI', 'gooey'],
+    ['SQL', 'S Q L'],
+    ['JS', 'J S'],
+    ['TS', 'T S'],
+    ['HTML', 'H T M L'],
+    ['CSS', 'C S S'],
+    ['LLM', 'L L M'],
+    ['LLMs', 'L L Ms'],
+    ['SDK', 'S D K'],
+    ['URL', 'U R L'],
+    ['URLs', 'U R Ls'],
+    ['API', 'A P I'],
+    ['APIs', 'A P I s'],
+    ['GPU', 'G P U'],
+    ['CPU', 'C P U'],
+    ['TTS', 'T T S'],
+    ['PR', 'P R'],
+    ['PRs', 'P R s'],
+    ['NPM', 'N P M'],
+    ['npm', 'N P M'],
+    ['OS', 'O S'],
+    ['PDF', 'P D F'],
+    ['README', 'read me'],
+    ['GitHub', 'Git Hub'],
+  ]);
+
+  function pronouncePiece(piece) {
+    const m = piece.match(/^([^\p{L}\p{N}]*)([\p{L}\p{N}]+(?:'[\p{L}]+)?)([^\p{L}\p{N}]*)$/u);
+    if (!m) return piece;
+    const [, lead, core, trail] = m;
+    if (ACRONYMS.has(core)) return `${lead}${ACRONYMS.get(core)}${trail}`;
+    return piece;
   }
+
+  function speakWord(word) {
+    let text = word.replace(/^(?:[a-z][\w+.-]*:\/\/|www\.)\S*?([.,;:!?)]*)$/i, '$1');
+    for (const [pattern, replacement] of ABBR) {
+      if (pattern.test(text)) {
+        text = text.replace(pattern, replacement);
+        break;
+      }
+    }
+    text = text
+      .replace(/C\+\+/g, 'C plus plus')
+      .replace(/C#/g, 'C sharp')
+      .replace(/(\d+(?:\.\d+)?)×/g, '$1 times')
+      .replace(/(\d)[–—](\d)/g, '$1 to $2')
+      .replace(/([A-Za-z])&([A-Za-z])/g, '$1 and $2')
+      .replace(/^@([A-Za-z0-9_]+)$/, 'at $1')
+      .replace(/->|=>|→|⇒/g, ', ')
+      .replace(/\//g, ' or ')
+      .replace(/\.\.\./g, '…')
+      .replace(/[–—]+/g, ', ')
+      .replace(/_/g, ' ')
+      .replace(/^[-–—|~=+*<>]+$/, ',')
+      .replace(/^[•·‣◦▪▸➔]+$/, '.')
+      .replace(/^&$/, 'and')
+      .replace(/[*#`]+/g, '')
+      .trim();
+    return text.split(/\s+/).filter(Boolean).map(pronouncePiece).join(' ');
+  }
+
+  const INSTANT_PRESETS = [
+    { id: 'preset:calm-female', name: 'Calm & Relaxed (Female)', rateScale: 0.85, pitch: 0.94, match: /google uk english female|zira|aria|jenny|sonia|libby|hazel|susan/i },
+    { id: 'preset:calm-male', name: 'Calm & Relaxed (Male)', rateScale: 0.85, pitch: 0.9, match: /google uk english male|david|mark|george|ryan|guy/i },
+    { id: 'preset:warm-story', name: 'Warm Storyteller', rateScale: 0.87, pitch: 0.96, match: /google us english|google uk english female|zira|aria/i },
+    { id: 'preset:deep-steady', name: 'Deep & Soothing', rateScale: 0.83, pitch: 0.84, match: /david|google uk english male|mark|george/i },
+    { id: 'preset:clear-gentle', name: 'Clear & Gentle', rateScale: 0.89, pitch: 0.98, match: /mark|google us english|zira|jenny/i },
+    { id: 'preset:mindful-slow', name: 'Slow & Mindful', rateScale: 0.78, pitch: 0.93, match: /google uk english female|zira|david/i },
+  ];
+  const PRESET_MAP = new Map(INSTANT_PRESETS.map((p) => [p.id, p]));
 
   let systemVoices = [];
   let speechQueue = null;
@@ -289,6 +365,16 @@
     return pickInstantVoice(list.map((v) => ({ name: v.name, lang: v.lang || '', local: v.localService, ref: v })));
   }
 
+  function resolveInstantVoice(voiceId) {
+    const preset = PRESET_MAP.get(voiceId);
+    if (preset) {
+      const matched = systemVoices.find((v) => preset.match.test(v.name)) || systemVoices[0];
+      return { ref: matched?.ref, rateScale: preset.rateScale, pitch: preset.pitch };
+    }
+    const matched = systemVoices.find((v) => v.name === voiceId) || systemVoices[0];
+    return { ref: matched?.ref, rateScale: 0.88, pitch: 0.96 };
+  }
+
   function shortVoiceName(name) {
     return name.replace(/^Microsoft\s+/i, '').replace(/\s*-\s*English.*$/i, '').trim() || name;
   }
@@ -305,9 +391,10 @@
       const i = q.next++;
       const chunk = chunks[i];
       const u = new SpeechSynthesisUtterance(chunk.text);
-      const match = systemVoices.find((v) => v.name === voice);
-      if (match?.ref) u.voice = match.ref;
-      u.rate = Math.max(0.5, Math.min(2, speed * 0.9));
+      const profile = resolveInstantVoice(voice);
+      if (profile.ref) u.voice = profile.ref;
+      u.rate = Math.max(0.5, Math.min(2, speed * profile.rateScale));
+      u.pitch = profile.pitch;
       u.onstart = () => {
         if (q !== speechQueue) return;
         q.cur = i;
@@ -376,10 +463,10 @@
       start = -1;
     };
     const add = (from, to) => {
-      if (start >= 0 && to - start > 320) flush();
+      if (start >= 0 && to - start > 380) flush();
       if (start < 0) start = from;
       end = to;
-      if (end - start >= 140) flush();
+      if (end - start >= 240) flush();
     };
     for (const sentence of segmenter.segment(block.raw)) {
       let from = sentence.index;
@@ -541,32 +628,14 @@
       { title: 'Speed', ariaLabel: 'Speed', onchange: () => changeSetting('speed', Number(speedSelect.value)) },
       ...SPEEDS.map((value) => make('option', { value, textContent: `${value}×` })),
     );
-    const voiceGroups = [];
-    if (systemVoices.length) {
-      voiceGroups.push(
-        make(
-          'optgroup',
-          { label: 'Instant (Fast · No Freeze)' },
-          ...systemVoices.map((v) => make('option', { value: v.name, textContent: shortVoiceName(v.name) })),
-        ),
-      );
-    }
-    for (const [label, list] of VOICES) {
-      voiceGroups.push(
-        make(
-          'optgroup',
-          { label: `Kokoro AI · ${label}` },
-          ...list.map(([value, name]) => make('option', { value, textContent: name })),
-        ),
-      );
-    }
-    const voiceSelect = make(
-      'select',
-      { className: 'voice', title: 'Voice', ariaLabel: 'Voice', onchange: () => changeSetting('voice', voiceSelect.value) },
-      ...voiceGroups,
-    );
+    const voiceSelect = make('select', {
+      className: 'voice',
+      title: 'Voice',
+      ariaLabel: 'Voice',
+      onchange: () => changeSetting('voice', voiceSelect.value),
+    });
+    populateVoices(voiceSelect);
     speedSelect.value = speed;
-    voiceSelect.value = voice;
     const progress = make('div', { className: 'progress' });
     const bar = make(
       'div',
@@ -584,7 +653,43 @@
     bar.setAttribute('aria-label', 'Narrate');
     shadow.append(bar);
     document.documentElement.append(host);
-    return { host, bar, status, progress };
+    return { host, bar, status, progress, voiceSelect };
+  }
+
+  function populateVoices(select) {
+    if (!select) return;
+    const groups = [];
+    if (systemVoices.length) {
+      groups.push(
+        make(
+          'optgroup',
+          { label: 'Instant · Calm & Relaxing' },
+          ...INSTANT_PRESETS.map((p) => make('option', { value: p.id, textContent: p.name })),
+        ),
+        make(
+          'optgroup',
+          { label: 'System & Browser Voices' },
+          ...systemVoices.map((v) => make('option', { value: v.name, textContent: shortVoiceName(v.name) })),
+        ),
+      );
+    }
+    for (const [label, list] of VOICES) {
+      groups.push(
+        make(
+          'optgroup',
+          { label: `Kokoro AI · ${label}` },
+          ...list.map(([value, name]) => make('option', { value, textContent: name })),
+        ),
+      );
+    }
+    select.replaceChildren(...groups);
+    select.value = voice;
+  }
+
+  function onVoicesChanged() {
+    if (!ui) return;
+    systemVoices = pickInstantVoice(speechSynthesis.getVoices().map((v) => ({ name: v.name, lang: v.lang || '', local: v.localService, ref: v })));
+    populateVoices(ui.voiceSelect);
   }
 
   function remaining() {
@@ -768,9 +873,10 @@
       } catch {}
       systemVoices = await loadSystemVoices();
       if (!opening) return;
+      const validPreset = PRESET_MAP.has(saved.voice) && systemVoices.length > 0;
       const validSystem = systemVoices.some((v) => v.name === saved.voice);
       const validKokoro = saved.mode === 'kokoro' && KOKORO_IDS.has(saved.voice);
-      voice = validSystem || validKokoro ? saved.voice : (systemVoices[0]?.name || 'af_heart');
+      voice = validPreset || validSystem || validKokoro ? saved.voice : (systemVoices.length ? INSTANT_PRESETS[0].id : 'af_heart');
       speed = saved.speed;
       const googleDoc = location.hostname === 'docs.google.com' && location.pathname.match(GOOGLE_DOC);
       blocks = googleDoc ? await googleDocBlocks(googleDoc[1]) : collectBlocks();
@@ -779,6 +885,7 @@
       totalChars = chunks.reduce((sum, chunk) => sum + chunk.text.length, 0);
       index = 0;
       ui = buildWidget();
+      speechSynthesis.addEventListener('voiceschanged', onVoicesChanged);
       document.adoptedStyleSheets = [...document.adoptedStyleSheets, pageSheet];
       document.addEventListener('click', onAltClick, true);
       for (const type of ['wheel', 'touchmove', 'keydown']) addEventListener(type, onUserScroll, { passive: true });
@@ -794,6 +901,7 @@
 
   function close() {
     opening = false;
+    speechSynthesis.removeEventListener('voiceschanged', onVoicesChanged);
     stopInstant();
     send({ type: 'stop' });
     sid++;
