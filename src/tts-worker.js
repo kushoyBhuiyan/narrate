@@ -30,6 +30,17 @@ console.warn = (...args) => {
   rawWarn.apply(console, args);
 };
 
+if (navigator.gpu?.requestAdapter && navigator.userAgent.includes('Windows')) {
+  const requestAdapter = navigator.gpu.requestAdapter.bind(navigator.gpu);
+  navigator.gpu.requestAdapter = (options) => {
+    if (options && 'powerPreference' in options) {
+      const { powerPreference: _ignored, ...rest } = options;
+      return Object.keys(rest).length ? requestAdapter(rest) : requestAdapter();
+    }
+    return requestAdapter(options);
+  };
+}
+
 const sizes = new Map();
 let loading = null;
 let captured = null;
