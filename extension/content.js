@@ -486,7 +486,14 @@
     render(message);
   }
 
-  const send = (message) => chrome.runtime.sendMessage({ target: 'bg', ...message }).catch(() => null);
+  const send = async (message) => {
+    try {
+      if (!chrome.runtime?.id) return null;
+      return await chrome.runtime.sendMessage({ target: 'bg', ...message }).catch(() => null);
+    } catch {
+      return null;
+    }
+  };
 
   async function play(from) {
     index = Math.min(Math.max(from, 0), chunks.length - 1);
@@ -549,7 +556,9 @@
   function changeSetting(key, value) {
     if (key === 'speed') speed = value;
     else voice = value;
-    chrome.storage.local.set({ [key]: value });
+    try {
+      if (chrome.runtime?.id) chrome.storage.local.set({ [key]: value }).catch(() => {});
+    } catch {}
     if (state === 'playing' || state === 'loading') play(index);
     else if (state === 'paused') {
       send({ type: 'stop' });
@@ -598,7 +607,10 @@
     if (opening || ui) return;
     opening = true;
     try {
-      const saved = await chrome.storage.local.get({ voice: 'af_heart', speed: 1 });
+      let saved = { voice: 'af_heart', speed: 1 };
+      try {
+        if (chrome.runtime?.id) saved = await chrome.storage.local.get(saved);
+      } catch {}
       if (!opening) return;
       voice = saved.voice;
       speed = saved.speed;

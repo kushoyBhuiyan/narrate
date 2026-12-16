@@ -34,9 +34,12 @@ function synthesize(text, voice, speed) {
 }
 
 function emit(s, name, extra = {}) {
-  chrome.runtime
-    .sendMessage({ target: 'bg', type: 'event', tabId: s.tabId, event: { sid: s.sid, name, ...extra } })
-    .catch(() => {});
+  try {
+    if (!chrome.runtime?.id) return;
+    chrome.runtime
+      .sendMessage({ target: 'bg', type: 'event', tabId: s.tabId, event: { sid: s.sid, name, ...extra } })
+      .catch(() => {});
+  } catch {}
 }
 
 function kill(notify) {
