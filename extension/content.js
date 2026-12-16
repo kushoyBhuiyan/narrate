@@ -246,7 +246,10 @@
       .replace(/^i\.e\.,?$/i, 'that is,')
       .replace(/^vs\.?$/i, 'versus')
       .replace(/(\d)[–—](\d)/g, '$1 to $2')
-      .replace(/[–—]/g, ', ')
+      .replace(/\//g, ' or ')
+      .replace(/[–—]+/g, ', ')
+      .replace(/^[-–—|~=+*<>]+$/, ',')
+      .replace(/^[•·‣◦▪▸→⇒➔]+$/, '.')
       .replace(/^&$/, 'and')
       .replace(/[*_#`]+/g, '')
       .trim();
@@ -257,7 +260,7 @@
     const words = [];
     for (const match of block.raw.slice(start, end).matchAll(/\S+/g)) {
       let n = 0;
-      for (const piece of speakWord(match[0]).split(' ')) {
+      for (const piece of speakWord(match[0]).split(/\s+/).filter(Boolean)) {
         if (/[\p{L}\p{N}]/u.test(piece)) {
           spoken.push(piece);
           n++;
@@ -277,7 +280,7 @@
     const flush = () => {
       if (start < 0) return;
       const { text, words } = compose(block, start, end);
-      if (text) made.push({ block: blockIndex, start, end, text, words, gap: 0.2 });
+      if (text) made.push({ block: blockIndex, start, end, text, words, gap: 0 });
       start = -1;
     };
     const add = (from, to) => {
@@ -301,8 +304,8 @@
     flush();
     const last = made.at(-1);
     if (last) {
-      if (!/[.!?:;…"')\]]$/.test(last.text)) last.text += '.';
-      last.gap = block.kind === 'heading' ? 0.7 : block.kind === 'item' ? 0.4 : 0.55;
+      if (!/[.!?:;…"')\]]$/.test(last.text)) last.text += ',';
+      last.gap = 0;
     }
     return made;
   }
@@ -641,7 +644,10 @@
       highlight();
       trackWords(event);
     } else if (event.name === 'buffering') {
-      if (state === 'playing') setState('loading');
+      if (state === 'playing' || state === 'loading') {
+        const label = event.buffered > 0 ? `Buffering ${event.buffered}s / ${event.target}s…` : 'Preparing voice…';
+        setState('loading', label);
+      }
     } else if (event.name === 'progress') {
       if (state === 'loading') render(`Downloading voice model ${event.percent}% (first time only)`);
     } else if (event.name === 'ended') {

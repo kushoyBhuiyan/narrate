@@ -4,8 +4,8 @@ import { phonemize } from 'phonemizer';
 
 const MODEL = 'onnx-community/Kokoro-82M-v1.0-ONNX-timestamped';
 const RATE = 24000;
-const PAD = 480;
-const PAUSE = 0.2 * RATE;
+const PAD = 240;
+const PAUSE = 0;
 const FLOOR = 0.002;
 const UNVOICED = /[\s;:,.!?¡¿—…"«»“”(){}[\]ˈˌ]/;
 const STOP = /[,.;:!?…]/;
